@@ -34,7 +34,7 @@ const CountUp = ({ to, duration = 800 }) => {
     if (toString.includes('₹')) {
         const isNegative = toString.startsWith('-');
         const unit = toString.endsWith('k') ? 'k' : '';
-        displayValue = `${isNegative ? '-' : ''}₹${count.toFixed(1)}${unit}`;
+        displayValue = `${isNegative ? '-' : ''}₹${Math.abs(count).toFixed(1)}${unit}`;
     } else if (toString.endsWith(' L') || toString.endsWith('L')) {
         displayValue = `${count.toFixed(1)}L`;
     } else if (toString.includes(' personnel') || toString.includes(' officials') || toString.includes(' states')) {

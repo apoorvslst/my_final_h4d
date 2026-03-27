@@ -2,7 +2,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Mic, X, Bot, ShieldQuestion, VolumeX } from 'lucide-react';
 
 const SARVAM_API_KEY = import.meta.env.VITE_SARVAM_API_KEY;
-const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY;
+const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
+const GEMINI2_API_KEY = import.meta.env.VITE_GEMINI3_API_KEY || import.meta.env.VITE_GEMINI2_API_KEY;
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default function DebateModal({ onClose }) {
     const [isRecording, setIsRecording] = useState(false);
@@ -112,63 +115,87 @@ export default function DebateModal({ onClose }) {
 
     const startDebateSequence = async (topic) => {
         try {
-            const callGroq = async (prompt) => {
-                if (!GROQ_API_KEY) throw new Error("VITE_GROQ_API_KEY is missing. Please add it to your .env.local file.");
-                const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+            const callGemini = async (prompt, apiKey) => {
+                if (!apiKey) throw new Error("Gemini API key is missing. Please add it to your .env file.");
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
                     method: "POST",
                     headers: {
-                        "Authorization": `Bearer ${GROQ_API_KEY}`,
                         "Content-Type": "application/json"
                     },
                     body: JSON.stringify({
-                        model: "llama-3.3-70b-versatile",
-                        messages: [{ role: "user", content: prompt }],
-                        response_format: { type: "json_object" },
-                        temperature: 0.7
+                        contents: [{ parts: [{ text: prompt }] }],
+                        generationConfig: {
+                            temperature: 0.7,
+                            responseMimeType: "application/json"
+                        }
                     })
                 });
 
+                // Auto-Fallback to Groq if Gemini Free Tier reaches limit (429)
+                if (response.status === 429) {
+                    console.warn(`Gemini API 429 Quota Exceeded for key ${apiKey.substring(0, 5)}... Falling back to Groq LLaMA.`);
+                    const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                        method: "POST",
+                        headers: {
+                            "Authorization": `Bearer ${import.meta.env.VITE_GROQ_API_KEY}`,
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            model: "llama-3.3-70b-versatile",
+                            messages: [{ role: "user", content: prompt }],
+                            response_format: { type: "json_object" },
+                            temperature: 0.7
+                        })
+                    });
+                    if (!groqRes.ok) throw new Error(`Fallback Groq Error: ${groqRes.status}`);
+                    const groqData = await groqRes.json();
+                    return JSON.parse(groqData.choices[0].message.content);
+                }
+
                 if (!response.ok) {
                     const err = await response.text();
-                    throw new Error(`Groq API Error: ${response.status} - ${err}`);
+                    throw new Error(`Gemini API Error: ${response.status} - ${err}`);
                 }
                 const data = await response.json();
-                return JSON.parse(data.choices[0].message.content);
+                return JSON.parse(data.candidates[0].content.parts[0].text);
             };
 
-            // --- LOKNITI TURN (OPPOSITION) ---
+            // --- GENERATION PHASE ---
             setActiveAgent('lokniti');
             setStatusText("LokNiti is formulating an argument...");
 
             const promptNiti = `You are LokNiti, an AI representing the opposition perspective on One Nation One Election.
 The user's topic is: "${topic}".
 1. Detect the native language of the user's topic.
-2. Write a highly relevant, crisp, sharply focused 2-sentence counter-argument explaining exactly why simultaneous elections are dangerous regarding this specific topic IN THAT NATIVE LANGUAGE. Be highly contextual to the topic.
+2. Write a highly relevant, crisp, 2-sentence counter-argument regarding this specific topic. Use VERY SIMPLE, everyday language that anyone can easily very very understand,it must be simple and informal. Avoid complex words or political jargon. Respond IN THAT NATIVE LANGUAGE.
 3. Return ONLY a valid JSON object matching this schema exactly: {"argument": "...", "languageCode": "xx-IN"}.
 Valid languageCodes: hi-IN, en-IN, mr-IN, ta-IN, te-IN, gu-IN, bn-IN, kn-IN, ml-IN, pa-IN. Ensure the prefix is lowercase (e.g. hi-IN). Do NOT use markdown code blocks. Output JSON only.`;
 
-            const nitiData = await callGroq(promptNiti);
+            const nitiData = await callGemini(promptNiti, GEMINI_API_KEY);
             const formattedLangCodeNiti = (nitiData.languageCode || 'hi-IN').trim();
-
             setLoknitiText(nitiData.argument);
-            setStatusText(`LokNiti is speaking [${formattedLangCodeNiti}]...`);
 
-            await playVoice(nitiData.argument, formattedLangCodeNiti, "anand");
+            // Add a short delay to prevent Gemini free-tier burst rate limits (usually 1 request/second)
+            await sleep(2500);
 
-            // --- LOKMITRA TURN (PRO-ONOE) ---
             setActiveAgent('lokmitra');
             setStatusText("LokMitra is preparing a rebuttal...");
 
             const promptMitra = `You are LokMitra, the official AI Data Analyst supporting One Nation One Election.
 The opposition (LokNiti) just argued: "${nitiData.argument}".
-1. Write a highly relevant, crisp, sharply focused 2-sentence rebuttal defending ONOE against this specific point IN EXACTLY THE SAME LANGUAGE. Provide a data-driven or strictly logical defense.
+1. Write a highly relevant, crisp, 2-sentence rebuttal defending against this specific point. tell in short but with reason Use VERY SIMPLE, everyday language that anyone can easily understand with informal language like a friend. Avoid complex words or political jargon. Respond IN EXACTLY THE SAME LANGUAGE: ${formattedLangCodeNiti}.
 2. Return ONLY a valid JSON object matching this schema exactly: {"argument": "...", "languageCode": "${formattedLangCodeNiti}"}. Do NOT use markdown code blocks. Output JSON only.`;
 
-            const mitraData = await callGroq(promptMitra);
-
+            const mitraData = await callGemini(promptMitra, GEMINI2_API_KEY);
             setLokmitraText(mitraData.argument);
-            setStatusText(`LokMitra is speaking [${mitraData.languageCode}]...`);
 
+            // --- PLAYBACK PHASE (After Debate is Generated) ---
+            setStatusText(`Playing Debate Audio...`);
+
+            setActiveAgent('lokniti');
+            await playVoice(nitiData.argument, formattedLangCodeNiti, "anand");
+
+            setActiveAgent('lokmitra');
             await playVoice(mitraData.argument, mitraData.languageCode, "shubh");
 
             // --- END SEQUENCE ---

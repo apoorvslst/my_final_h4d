@@ -1,11 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Marquee from 'react-fast-marquee';
 import { Newspaper, Bell } from 'lucide-react';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-
-// Initialize with a secondary API KEY specifically for the Ticker to bypass RPM limits 
-const SECONDARY_KEY = import.meta.env.VITE_GEMINI2_API_KEY || import.meta.env.VITE_GEMINI_API_KEY;
-const genAI = new GoogleGenerativeAI(SECONDARY_KEY);
 
 export default function NewsTicker({ currentYearResult }) {
     const [headlines, setHeadlines] = useState([
@@ -17,7 +12,7 @@ export default function NewsTicker({ currentYearResult }) {
     useEffect(() => {
         if (!currentYearResult || !currentYearResult.warnings) return;
 
-        const generateHeadline = async () => {
+        const generateHeadline = () => {
             if (currentYearResult.warnings.length === 0) {
                 setHeadlines([
                     `[Year ${currentYearResult.year}] ECI confirms strong operational savings under One Nation One Election framework.`,
@@ -27,32 +22,8 @@ export default function NewsTicker({ currentYearResult }) {
                 return;
             }
 
-            try {
-                setIsGenerating(true);
-                const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
-
-                const rawWarnings = currentYearResult.warnings.join("; ");
-                const prompt = `You are a breaking news ticker generator for a political simulation dashboard.
-The current year is ${currentYearResult.year}. 
-The following chaotic events just occurred in the simulation: ${rawWarnings}.
-Write TWO short, dramatic, highly realistic "Breaking News" headlines (Max 15 words each). 
-Focus on the political crisis, constitutional debates, or logistical nightmares these events cause in an ONOE (One Nation One Election) framework.
-Format exactly as a valid JSON array of strings: ["Headline 1", "Headline 2"]. Do NOT use markdown code blocks like \`\`\`json. Return ONLY the array.`;
-
-                const result = await model.generateContent(prompt);
-                const text = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
-                const newHeadlines = JSON.parse(text);
-
-                if (Array.isArray(newHeadlines) && newHeadlines.length > 0) {
-                    setHeadlines(newHeadlines);
-                }
-            } catch (err) {
-                console.error("NewsTicker AI error:", err);
-                const backup = currentYearResult.warnings.map(w => `BREAKING: ${w}`);
-                setHeadlines(backup);
-            } finally {
-                setIsGenerating(false);
-            }
+            const backup = currentYearResult.warnings.map(w => `BREAKING: ${w}`);
+            setHeadlines(backup);
         };
 
         generateHeadline();
